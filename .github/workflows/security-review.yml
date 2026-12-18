@@ -1,0 +1,92 @@
+name: Security Review & DevSecOps Audit
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-review:
+    name: Automated SAST, Dependency & Live API DAST
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Detect Backend Stack & Install Web Dependencies
+        working-directory: ./web
+        run: |
+          echo "Detected package.json manifests:"
+          ls -la ../web/package.json ../frontend/package.json ../backend/requirements.txt || true
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Setup Python & Run Semgrep SAST Scan
+        run: |
+          python3 -m pip install --quiet semgrep || true
+          semgrep --config auto web/src frontend/app --json --output security-tests/semgrep.json || true
+
+      - name: Run Trivy Dependency & Config Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "json"
+          output: "security-tests/trivy.json"
+          severity: "CRITICAL,HIGH,MEDIUM"
+
+      - name: Run Gitleaks Secret Detection
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run npm Dependency Audit
+        working-directory: ./web
+        run: npm audit --json > ../security-tests/npm-audit.json || true
+
+      - name: Start Backend for Non-Destructive DAST
+        working-directory: ./web
+        run: |
+          nohup npm run start -- -H 0.0.0.0 -p 3000 > /tmp/web-dast.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then
+              echo "Backend ready for DAST checks"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Install Security Audit Reporter Dependencies
+        working-directory: ./security-tests
+        run: npm install --no-audit --no-fund
+
+      - name: Generate Security Reports & Excel Deliverables (Fail Only on Critical)
+        working-directory: ./security-tests
+        env:
+          SERVICESYNC_URL: http://localhost:3000
+        run: npm test
+
+      - name: Publish Security Review Summary
+        if: always()
+        run: node scripts/write-step-summary.mjs "Vulnerability Test Results/summary.json"
+
+      - name: Upload Vulnerability Test Results Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vulnerability-Test-Reports
+          path: ./Vulnerability Test Results/

@@ -1,0 +1,11 @@
+{
+  "name": "security-tests",
+  "version": "1.0.0",
+  "description": "ServiceSync automated SAST, DAST, dependency scanner & Excel security reporter",
+  "scripts": {
+    "test": "node run-security-audit.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}

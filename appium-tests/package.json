@@ -1,0 +1,13 @@
+{
+  "name": "appium-tests",
+  "version": "1.0.0",
+  "description": "Appium Mobile E2E tests for ServiceSync",
+  "main": "tests/mobile-e2e.js",
+  "scripts": {
+    "test": "node tests/mobile-e2e.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "webdriverio": "^8.30.0"
+  }
+}

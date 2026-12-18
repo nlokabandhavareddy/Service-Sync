@@ -1,0 +1,9 @@
+{
+  "python.defaultInterpreterPath": "c:\\Users\\nloka\\OneDrive\\Documents\\ServiceSync\\backend\\.venv\\Scripts\\python.exe",
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/backend",
+    "${workspaceFolder}/backend/.venv/Lib/site-packages"
+  ],
+  "python.venvPath": "${workspaceFolder}/backend",
+  "python.venv": ".venv"
+}

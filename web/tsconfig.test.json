@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./.test-dist",
+    "rootDir": ".",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "target": "ES2020",
+    "incremental": false
+  },
+  "include": [
+    "src/types/node-sqlite.d.ts",
+    "src/types/database.ts",
+    "src/lib/mock-data.ts",
+    "src/lib/receipt.ts",
+    "src/lib/local-db.ts",
+    "src/lib/supabase/client.ts",
+    "src/app/api/notifications/route.ts",
+    "src/app/api/health/route.ts",
+    "src/app/api/sync/route.ts",
+    "tests/**/*.ts"
+  ]
+}

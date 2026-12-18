@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15
+    container_name: servicesync_db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin123
+      POSTGRES_DB: servicesync
+    ports:
+      - "5432:5432"
+    volumes:
+      - servicesync_pgdata:/var/lib/postgresql/data
+
+volumes:
+  servicesync_pgdata:

@@ -1,0 +1,11 @@
+{
+  "name": "load-tests",
+  "version": "1.0.0",
+  "description": "k6 Baseline/Load testing & Excel report generator for ServiceSync",
+  "scripts": {
+    "report": "node generate-load-report.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}
