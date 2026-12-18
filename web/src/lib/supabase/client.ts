@@ -120,6 +120,7 @@ class ReactiveStore {
       'servicesync_admin_audit_logs',
     ];
     keysToClear.forEach((k) => localStorage.removeItem(k));
+    this.lastSyncVersion = 0;
     REALTIME_TABLES.forEach((t) => {
       this.notifySubscribers(t, { eventType: 'UPDATE', new: null });
     });

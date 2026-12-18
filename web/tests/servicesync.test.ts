@@ -368,7 +368,7 @@ test('SQLite auth supports signup, role checks, mechanic pending guard, and scop
   );
   assert.equal(wrongRoleRes.status, 401);
 
-  // Scoped workspace: customer only receives their own vehicles & jobs
+  // Scoped workspace: newly registered customer starts completely empty (0 vehicles, 0 jobs, etc.)
   const wsRes = await syncGet(
     new NextRequest('http://localhost:3000/api/sync?action=workspace', {
       headers: { Authorization: `Bearer ${signupJson.access_token}` },
@@ -378,20 +378,55 @@ test('SQLite auth supports signup, role checks, mechanic pending guard, and scop
   const wsJson = (await wsRes.json()) as {
     vehicles: Array<{ customer_id: string }>;
     jobs: Array<{ customer_id: string; id: string }>;
+    estimate_items: unknown[];
+    job_events: unknown[];
+    media: unknown[];
+    ratings: unknown[];
+    notifications: unknown[];
+    payments: unknown[];
   };
-  assert.ok(wsJson.vehicles.length >= 1);
-  assert.ok(wsJson.vehicles.every((v) => v.customer_id === signupJson.profile?.id));
-  assert.ok(wsJson.jobs.every((j) => j.customer_id === signupJson.profile?.id));
+  assert.equal(wsJson.vehicles.length, 0);
+  assert.equal(wsJson.jobs.length, 0);
+  assert.equal(wsJson.estimate_items.length, 0);
+  assert.equal(wsJson.job_events.length, 0);
+  assert.equal(wsJson.media.length, 0);
+  assert.equal(wsJson.ratings.length, 0);
+  assert.equal(wsJson.notifications.length, 0);
+  assert.equal(wsJson.payments.length, 0);
 
-  // Verify payment rejection on unpaid job without approved payable balance
+  // Verify payment verification using seeded demo customer's unpaid job
+  const alexSigninRes = await authPost(
+    new NextRequest('http://localhost:3000/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'signin',
+        role: 'customer',
+        email: 'alex.rivera@example.com',
+        password: 'Customer123!',
+      }),
+    })
+  );
+  assert.equal(alexSigninRes.status, 200);
+  const alexSigninJson = (await alexSigninRes.json()) as { access_token: string };
+  const alexWsRes = await syncGet(
+    new NextRequest('http://localhost:3000/api/sync?action=workspace', {
+      headers: { Authorization: `Bearer ${alexSigninJson.access_token}` },
+    })
+  );
+  assert.equal(alexWsRes.status, 200);
+  const alexWsJson = (await alexWsRes.json()) as { jobs: Array<{ id: string; payment_status?: string }> };
+  const unpaidAlexJob = alexWsJson.jobs.find((j) => j.payment_status !== 'paid') || alexWsJson.jobs[0];
+  assert.ok(unpaidAlexJob);
+
   const checkPayRes = await payVerifyPost(
     new NextRequest('http://localhost:3000/api/payments/verify', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${signupJson.access_token}`,
+        Authorization: `Bearer ${alexSigninJson.access_token}`,
       },
-      body: JSON.stringify({ jobId: wsJson.jobs[0].id, method: 'UPI' }),
+      body: JSON.stringify({ jobId: unpaidAlexJob.id, method: 'UPI' }),
     })
   );
   assert.equal(checkPayRes.status, 200);
