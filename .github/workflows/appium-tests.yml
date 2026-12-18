@@ -1,0 +1,63 @@
+name: Appium Tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appium-tests:
+    name: Appium Mobile E2E Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & Build ServiceSync Server
+        working-directory: ./web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Start ServiceSync Server
+        working-directory: ./web
+        run: |
+          nohup npm run start -- -H 0.0.0.0 -p 3000 > /tmp/web-appium.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then
+              echo "ServiceSync server is ready"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Install Appium Dependencies
+        working-directory: ./appium-tests
+        run: npm install --no-audit --no-fund
+
+      - name: Run Appium E2E Tests (300+ Cases)
+        working-directory: ./appium-tests
+        env:
+          SERVICESYNC_URL: http://localhost:3000
+        run: npm test
+
+      - name: Publish Appium Summary Table
+        if: always()
+        run: node scripts/write-step-summary.mjs appium-tests/summary.json
+
+      - name: Upload Appium Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Appium-Test-Report
+          path: ./appium-tests/appium_report.xlsx

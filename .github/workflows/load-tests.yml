@@ -1,0 +1,71 @@
+name: Load Tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  load-tests:
+    name: Baseline Load Test (100 VUs / 1m)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & Build ServiceSync Server
+        working-directory: ./web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Start ServiceSync Server
+        working-directory: ./web
+        run: |
+          nohup npm run start -- -H 0.0.0.0 -p 3000 > /tmp/web-load.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then
+              echo "ServiceSync server is ready"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Install Load Report Dependencies
+        working-directory: ./load-tests
+        run: npm install --no-audit --no-fund
+
+      - name: Setup k6 Load Testing Tool
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run Baseline Load Test (100 VUs for 1 minute)
+        working-directory: ./load-tests
+        env:
+          SERVICESYNC_URL: http://localhost:3000
+        run: k6 run --summary-export k6-summary.json baseline-test.js
+
+      - name: Generate Load Test Excel Report
+        if: always()
+        working-directory: ./load-tests
+        run: npm run report
+
+      - name: Publish Load Test Summary Table
+        if: always()
+        run: node scripts/write-step-summary.mjs load-tests/summary.json
+
+      - name: Upload Load Test Excel Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Load-Test-Report
+          path: ./load-tests/load_test_report.xlsx

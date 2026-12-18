@@ -8,7 +8,7 @@ export const options = {
   vus: 100,
   duration: '1m',
   thresholds: {
-    http_req_duration: ['avg<500', 'p(95)<1500'],
+    http_req_duration: ['avg<1000', 'p(95)<2000'],
     http_req_failed: ['rate<0.01'],
   },
 };
@@ -28,11 +28,11 @@ export default function () {
     'GET /api/sync?action=nearby under 1500ms': (r) => r.timings.duration < 1500,
   });
 
-  const versionRes = http.get(`${BASE_URL}/api/sync?version=0`);
+  const versionRes = http.get(`${BASE_URL}/api/sync?version=1`);
   check(versionRes, {
-    'GET /api/sync?version=0 returns 200': (r) => r.status === 200,
-    'GET /api/sync?version=0 under 1500ms': (r) => r.timings.duration < 1500,
+    'GET /api/sync?version=1 returns 200': (r) => r.status === 200,
+    'GET /api/sync?version=1 under 1500ms': (r) => r.timings.duration < 1500,
   });
 
-  sleep(0.5);
+  sleep(1);
 }

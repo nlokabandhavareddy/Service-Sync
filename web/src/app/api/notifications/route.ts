@@ -6,7 +6,22 @@ interface NotificationRequestBody {
   message?: string;
 }
 
+const NOTIF_WINDOW_MS = 60_000;
+const NOTIF_MAX_PER_MIN = 60;
+const notifBuckets = new Map<string, number[]>();
+
 export async function POST(req: NextRequest) {
+  const clientIp =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const now = Date.now();
+  const recent = (notifBuckets.get(clientIp) || []).filter(
+    (t) => now - t < NOTIF_WINDOW_MS
+  );
+  if (recent.length >= NOTIF_MAX_PER_MIN) {
+    return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+  }
+  recent.push(now);
+  notifBuckets.set(clientIp, recent);
   let body: NotificationRequestBody;
   try {
     body = (await req.json()) as NotificationRequestBody;

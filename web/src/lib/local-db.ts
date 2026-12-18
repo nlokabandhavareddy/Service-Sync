@@ -227,13 +227,22 @@ function verifyPassword(password: string, salt: string, expectedHash: string): b
 
 function seedAuthAccounts(db: DatabaseSync) {
   const adminUserId = 'c0000000-0000-0000-0000-000000000004';
-  const adminEmail = 'n.lokabandhavareddy04@gmail.com';
+  const adminEmail =
+    process.env.SERVICESYNC_ADMIN_EMAIL || 'n.lokabandhavareddy04@gmail.com';
   const adminFullName = 'Lokabandhava Reddy';
-  const adminPassword = 'loka@123';
+  const adminPassword = process.env.SERVICESYNC_ADMIN_PASSWORD || 'loka@123';
 
   const demoCredentials: Array<{ userId: string; email: string; password: string }> = [
-    { userId: 'c0000000-0000-0000-0000-000000000001', email: 'alex.rivera@example.com', password: 'Customer123!' },
-    { userId: 'c0000000-0000-0000-0000-000000000003', email: 'marcus.mechanic@apexautohub.com', password: 'Mechanic123!' },
+    {
+      userId: 'c0000000-0000-0000-0000-000000000001',
+      email: 'alex.rivera@example.com',
+      password: process.env.SERVICESYNC_DEMO_CUSTOMER_PASSWORD || 'Customer123!',
+    },
+    {
+      userId: 'c0000000-0000-0000-0000-000000000003',
+      email: 'marcus.mechanic@apexautohub.com',
+      password: process.env.SERVICESYNC_DEMO_MECHANIC_PASSWORD || 'Mechanic123!',
+    },
     { userId: adminUserId, email: adminEmail, password: adminPassword },
   ];
 

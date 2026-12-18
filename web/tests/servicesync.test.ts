@@ -206,7 +206,38 @@ test('/api/sync persists to shared SQLite DB and enforces pending-estimate guard
     })
   );
 
-  const initRes = await syncGet(new NextRequest('http://localhost:3000/api/sync'));
+  // Unauthenticated mutation is rejected with 401
+  const unauthPost = await syncPost(
+    new NextRequest('http://localhost:3000/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_job_status',
+        payload: { jobId: 'e0000000-0000-0000-0000-000000000001', newStatus: 'in_progress' },
+      }),
+    })
+  );
+  assert.equal(unauthPost.status, 401);
+
+  const loginRes = await authPost(
+    new NextRequest('http://localhost:3000/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'signin',
+        email: 'marcus.mechanic@apexautohub.com',
+        password: 'Mechanic123!',
+        expectedRole: 'mechanic',
+      }),
+    })
+  );
+  const loginJson = (await loginRes.json()) as { access_token: string };
+
+  const initRes = await syncGet(
+    new NextRequest('http://localhost:3000/api/sync', {
+      headers: { Authorization: `Bearer ${loginJson.access_token}` },
+    })
+  );
   assert.equal(initRes.status, 200);
   const initData = (await initRes.json()) as {
     changed: boolean;
@@ -219,7 +250,10 @@ test('/api/sync persists to shared SQLite DB and enforces pending-estimate guard
   const blockedRes = await syncPost(
     new NextRequest('http://localhost:3000/api/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${loginJson.access_token}`,
+      },
       body: JSON.stringify({
         action: 'update_job_status',
         payload: { jobId: 'e0000000-0000-0000-0000-000000000001', newStatus: 'in_progress' },

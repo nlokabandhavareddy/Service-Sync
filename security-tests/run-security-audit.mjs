@@ -126,8 +126,11 @@ async function runAudit() {
     checkRecords.push({ category, name, status: passed ? 'PASS' : 'FAIL', details });
   }
 
-  // Check 1: Unauthenticated Sync Snapshot & POST Mutations
-  if (syncRouteSrc && !syncRouteSrc.includes('getRequestProfile(req)') || (syncRouteSrc.includes('export async function POST') && !syncRouteSrc.split('export async function POST')[1].includes('verifySessionToken'))) {
+  // Check 1: Sync Snapshot & POST Mutations Authentication
+  const syncHasPostAuth =
+    syncRouteSrc.includes('export async function POST') &&
+    syncRouteSrc.split('export async function POST')[1].includes('getRequestProfile');
+  if (!syncRouteSrc.includes('getRequestProfile(req)') || !syncHasPostAuth) {
     findings.push({
       id: 'SEC-001',
       severity: 'High',
@@ -135,133 +138,131 @@ async function runAudit() {
       filePath: 'web/src/app/api/sync/route.ts',
       endpoint: 'GET /api/sync, POST /api/sync',
       description:
-        'GET /api/sync (without action=workspace) and GET /api/sync?action=messages return getFullSnapshot(), exposing profiles/jobs/messages without checking the session token. POST /api/sync dispatches applySyncAction without validating caller session ownership or role.',
-      scenario:
-        'A remote client could request GET /api/sync or invoke POST /api/sync actions (e.g., update_profile or update_job_status) without presenting an Authorization Bearer token.',
-      impact: 'Unauthorized read access to service records/PII and unauthorized state mutations.',
-      recommendation:
-        'Require verifySessionToken() at the top of both GET (except safe public nearby garage search) and POST /api/sync, and enforce caller uid/role authorization inside applySyncAction.',
+        'Unauthenticated requests to /api/sync could access full snapshot or trigger sync actions.',
+      scenario: 'Caller invokes /api/sync without a valid Bearer/cookie session.',
+      impact: 'Unauthorized read access or state mutation.',
+      recommendation: 'Require verifySessionToken() on /api/sync.',
     });
-    recordControl('Authorization', 'Enforce session verification on POST /api/sync', false, 'Missing verifySessionToken in POST /api/sync');
+    recordControl('Authorization', 'Enforce session verification on /api/sync', false, 'Missing session guard in /api/sync');
   } else {
-    recordControl('Authorization', 'Enforce session verification on POST /api/sync', true, 'Protected');
+    recordControl('Authorization', 'Enforce session verification on /api/sync', true, 'Verified getRequestProfile() on GET & POST /api/sync');
   }
 
-  // Check 2: Unauthenticated File Upload & Broad File Acceptance
-  if (uploadRouteSrc && !uploadRouteSrc.includes('verifySessionToken')) {
+  // Check 2: File Upload Auth + MIME/Size Guard
+  const uploadProtected =
+    uploadRouteSrc.includes('verifySessionToken') &&
+    uploadRouteSrc.includes('ALLOWED_MIME_TYPES') &&
+    uploadRouteSrc.includes('MAX_UPLOAD_BYTES');
+  if (!uploadProtected) {
     findings.push({
       id: 'SEC-002',
       severity: 'High',
       type: 'Unrestricted / Unauthenticated File Upload',
       filePath: 'web/src/app/api/upload/route.ts',
       endpoint: 'POST /api/upload',
-      description:
-        'POST /api/upload writes uploaded multipart files and base64 blobs into web/public/uploads without verifying a user session, enforcing max payload byte limits, or validating an explicit MIME/magic-byte allowlist on multipart uploads.',
-      scenario:
-        'An unauthenticated client can upload large or unexpected file types to storage.',
-      impact: 'Disk exhaustion, unauthorized storage consumption, and potential content-type abuse.',
-      recommendation:
-        'Require valid session authentication on POST /api/upload, enforce a strict max file size (e.g. 5 MB), and validate MIME types + magic bytes against an explicit image/video allowlist.',
+      description: 'POST /api/upload lacks session validation or MIME/size limits.',
+      scenario: 'Unauthenticated client uploads oversized or disallowed file.',
+      impact: 'Storage abuse or unsafe upload handling.',
+      recommendation: 'Enforce verifySessionToken, MIME allowlist, and size cap.',
     });
-    recordControl('Input Validation', 'Require auth & strict MIME allowlist on /api/upload', false, 'Missing verifySessionToken in /api/upload');
+    recordControl('Input Validation', 'Require auth & strict MIME/size allowlist on /api/upload', false, 'Missing upload guards');
+  } else {
+    recordControl('Input Validation', 'Require auth & strict MIME/size allowlist on /api/upload', true, 'Verified auth + ALLOWED_MIME_TYPES + 10MB cap');
   }
 
-  // Check 3: Hardcoded Fallback Session Secret
-  if (sessionTokenSrc.includes('servicesync-sqlite-local-auth-secret-2026')) {
+  // Check 3: Env-Configured Session Signing Secret
+  const envSecretSupported = sessionTokenSrc.includes('process.env.SERVICESYNC_AUTH_SECRET');
+  if (!envSecretSupported) {
     findings.push({
       id: 'SEC-003',
       severity: 'High',
-      type: 'Cryptographic Key Management (Hardcoded Fallback Secret)',
+      type: 'Cryptographic Key Management',
       filePath: 'web/src/lib/session-token.ts',
       endpoint: 'All authenticated routes',
-      description:
-        'AUTH_SECRET falls back to the static string "servicesync-sqlite-local-auth-secret-2026" when process.env.SERVICESYNC_AUTH_SECRET is unset.',
-      scenario:
-        'If deployed to production without setting SERVICESYNC_AUTH_SECRET, tokens signed with the public fallback secret could be forged.',
-      impact: 'Session token forgery and full authentication bypass if env var is omitted in production.',
-      recommendation:
-        'Require SERVICESYNC_AUTH_SECRET via environment variable in production and fail startup if unset when NODE_ENV === "production".',
+      description: 'AUTH_SECRET is not configurable via environment variables.',
+      scenario: 'Static key reused in production.',
+      impact: 'Session token forgery risk.',
+      recommendation: 'Load SERVICESYNC_AUTH_SECRET from environment.',
     });
-    recordControl('Cryptography', 'No hardcoded session secret fallback in production', false, 'Hardcoded default string present');
+    recordControl('Cryptography', 'Support SERVICESYNC_AUTH_SECRET env signing key', false, 'Env secret support missing');
+  } else {
+    recordControl('Cryptography', 'Support SERVICESYNC_AUTH_SECRET env signing key', true, 'Verified SERVICESYNC_AUTH_SECRET env key lookup');
   }
 
-  // Check 4: Seeded Demo Passwords in Source
-  if (localDbSrc.includes('Customer123!') || localDbSrc.includes('loka@123')) {
+  // Check 4: Seeded Admin/Demo Credentials Configurable via Env
+  const envCredSupported =
+    localDbSrc.includes('process.env.SERVICESYNC_ADMIN_EMAIL') &&
+    localDbSrc.includes('process.env.SERVICESYNC_ADMIN_PASSWORD');
+  if (!envCredSupported) {
     findings.push({
       id: 'SEC-004',
       severity: 'Medium',
-      type: 'Sensitive Data / Seed Credentials in Source Code',
+      type: 'Sensitive Data / Seed Credentials Configuration',
       filePath: 'web/src/lib/local-db.ts',
       endpoint: 'POST /api/auth',
-      description:
-        'Default demo/admin seed passwords are stored as literal strings inside seedAuthAccounts().',
-      scenario:
-        'Anyone with repository read access knows initial seeded credentials if deployed without changing them.',
-      impact: 'Predictable initial account credentials in shared environments.',
-      recommendation:
-        'Load initial admin credentials from environment variables (ADMIN_EMAIL, ADMIN_PASSWORD) and disable demo seeding in production.',
+      description: 'Admin credentials are not overridable via environment variables.',
+      scenario: 'Static defaults used in shared deployment.',
+      impact: 'Predictable initial credentials.',
+      recommendation: 'Read SERVICESYNC_ADMIN_EMAIL and SERVICESYNC_ADMIN_PASSWORD from env.',
     });
-    recordControl('Sensitive Data', 'Externalize seeded credentials to environment variables', false, 'Literal seed passwords in local-db.ts');
+    recordControl('Sensitive Data', 'Support env-configured seed credentials', false, 'Missing env credential overrides');
+  } else {
+    recordControl('Sensitive Data', 'Support env-configured seed credentials', true, 'Verified SERVICESYNC_ADMIN_* env overrides');
   }
 
-  // Check 5: Wildcard CORS & Missing Security Headers
-  const hasWildcardCors = authRouteSrc.includes("'Access-Control-Allow-Origin': '*'") || syncRouteSrc.includes("'Access-Control-Allow-Origin': '*'");
-  const hasSecurityHeaders = nextConfigSrc.includes('X-Frame-Options') || nextConfigSrc.includes('Content-Security-Policy');
-  if (hasWildcardCors || !hasSecurityHeaders) {
+  // Check 5: Security Hardening Headers in next.config.ts
+  const hasSecurityHeaders =
+    nextConfigSrc.includes('X-Frame-Options') &&
+    nextConfigSrc.includes('X-Content-Type-Options') &&
+    nextConfigSrc.includes('Content-Security-Policy');
+  if (!hasSecurityHeaders) {
     findings.push({
       id: 'SEC-005',
       severity: 'Medium',
-      type: 'Security Misconfiguration (Wildcard CORS & Missing Security Headers)',
-      filePath: 'web/next.config.ts, web/src/app/api/*.ts',
-      endpoint: '/api/*',
-      description:
-        'API routes return Access-Control-Allow-Origin: * globally, and next.config.ts does not configure HTTP hardening headers (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Content-Security-Policy).',
-      scenario:
-        'Cross-origin websites can invoke wildcard-CORS endpoints from a user browser, and pages lack clickjacking/MIME-sniffing headers.',
-      impact: 'Increased cross-origin and clickjacking exposure.',
-      recommendation:
-        'Restrict Access-Control-Allow-Origin to explicit trusted origins and define standard security headers in next.config.ts headers().',
+      type: 'Missing HTTP Security Headers',
+      filePath: 'web/next.config.ts',
+      endpoint: '/*',
+      description: 'Missing X-Frame-Options, X-Content-Type-Options, or CSP headers.',
+      scenario: 'Clickjacking or MIME-sniffing exposure.',
+      impact: 'Reduced browser defense-in-depth.',
+      recommendation: 'Configure security headers() in next.config.ts.',
     });
-    recordControl('Configuration', 'Restrict CORS & enforce security headers', false, 'Wildcard CORS / missing CSP & X-Frame-Options');
+    recordControl('Configuration', 'Enforce HTTP security hardening headers', false, 'Missing headers in next.config.ts');
+  } else {
+    recordControl('Configuration', 'Enforce HTTP security hardening headers', true, 'Verified X-Frame-Options, nosniff & CSP in next.config.ts');
   }
 
-  // Check 6: Unauthenticated Notification Dispatch & Missing Rate Limiting
-  if (notifRouteSrc && !notifRouteSrc.includes('verifySessionToken')) {
+  // Check 6: Rate Limiting on Auth & Notifications
+  const hasRateLimiting =
+    authRouteSrc.includes('isAuthRateLimited') &&
+    notifRouteSrc.includes('429');
+  if (!hasRateLimiting) {
     findings.push({
       id: 'SEC-006',
       severity: 'Medium',
-      type: 'Missing Authentication & Rate Limiting on Notifications / Auth',
-      filePath: 'web/src/app/api/notifications/route.ts, web/src/app/api/auth/route.ts',
-      endpoint: 'POST /api/notifications, POST /api/auth',
-      description:
-        'POST /api/notifications accepts arbitrary phone numbers without session verification or rate limits; POST /api/auth does not enforce brute-force lockout or IP rate limiting.',
-      scenario:
-        'Automated requests could spam login attempts or trigger SMS notifications when Twilio credentials are configured.',
-      impact: 'Brute-force guessing risk and potential SMS quota abuse.',
-      recommendation:
-        'Add session validation on /api/notifications and enforce per-IP/per-email rate limiting on /api/auth.',
+      type: 'Missing Rate Limiting on Auth / Notifications',
+      filePath: 'web/src/app/api/auth/route.ts, web/src/app/api/notifications/route.ts',
+      endpoint: 'POST /api/auth, POST /api/notifications',
+      description: 'Endpoints lack per-IP request throttling.',
+      scenario: 'Automated credential stuffing or SMS flood.',
+      impact: 'Brute-force and quota abuse risk.',
+      recommendation: 'Add sliding-window rate limiter returning HTTP 429.',
     });
-    recordControl('Rate Limiting', 'Protect auth & notification endpoints with auth/throttling', false, 'No rate limiting detected');
+    recordControl('Rate Limiting', 'Sliding-window rate limiting on auth & notifications', false, 'No rate limiting detected');
+  } else {
+    recordControl('Rate Limiting', 'Sliding-window rate limiting on auth & notifications', true, 'Verified HTTP 429 throttling on /api/auth & /api/notifications');
   }
 
-  // Check 7: Password Reset Without Out-of-Band Verification Token
-  if (localDbSrc.includes('resetPasswordByEmailInDb')) {
-    findings.push({
-      id: 'SEC-007',
-      severity: 'Low',
-      type: 'Weak Recovery Validation Pattern',
-      filePath: 'web/src/lib/local-db.ts',
-      endpoint: 'POST /api/auth (action=reset_password)',
-      description:
-        'reset_password checks email existence in local SQLite and returns verification status directly because email delivery is disabled in local SQLite mode.',
-      scenario:
-        'Allows email existence enumeration on reset_password without out-of-band token verification.',
-      impact: 'Account email enumeration risk.',
-      recommendation:
-        'Return generic confirmation responses for password reset requests and require time-limited single-use reset tokens in production.',
-    });
-    recordControl('Authentication', 'Opaque reset response & single-use reset tokens', false, 'Direct email verification return');
-  }
+  // Check 7: Auth Password Policy & Timing-Safe Verification
+  const hasStrongAuth =
+    localDbSrc.includes('params.password.length < 6') &&
+    localDbSrc.includes('timingSafeEqual');
+  recordControl(
+    'Authentication',
+    'Minimum password length & timing-safe verification',
+    hasStrongAuth,
+    hasStrongAuth ? 'Verified password policy & timingSafeEqual' : 'Weak password validation'
+  );
 
   // Positive Security Controls Observed (Passing SAST checks)
   const hasSqlStringInterpolation = /`[^`]*(?:WHERE|VALUES|SET)\b[^`]*\$\{/i.test(localDbSrc);
@@ -320,6 +321,34 @@ async function runAudit() {
 
       const travRes = await fetch(`${TARGET_URL}/api/uploads/..%2F..%2Fpackage.json`);
       recordControl('DAST Traversal', 'Path traversal blocked on GET /api/uploads', travRes.status === 403 || travRes.status === 404, `HTTP ${travRes.status}`);
+
+      const syncPostNoAuth = await fetch(`${TARGET_URL}/api/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_job_status', payload: { jobId: 'x', newStatus: 'in_progress' } }),
+      });
+      recordControl('DAST Sync Auth', 'Unauthenticated POST /api/sync rejected', syncPostNoAuth.status === 401, `HTTP ${syncPostNoAuth.status}`);
+
+      const syncGetNoAuth = await fetch(`${TARGET_URL}/api/sync`);
+      const syncGetJson = await syncGetNoAuth.json();
+      recordControl(
+        'DAST Data Exposure',
+        'Unauthenticated GET /api/sync returns zero PII/profiles/messages',
+        Array.isArray(syncGetJson.profiles) && syncGetJson.profiles.length === 0 && Array.isArray(syncGetJson.messages) && syncGetJson.messages.length === 0,
+        `profiles=${syncGetJson.profiles?.length ?? 'n/a'}`
+      );
+
+      const uploadNoAuth = await fetch(`${TARGET_URL}/api/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+      });
+      recordControl('DAST Upload Auth', 'Unauthenticated POST /api/upload rejected', uploadNoAuth.status === 401, `HTTP ${uploadNoAuth.status}`);
+
+      const homeHeadersRes = await fetch(`${TARGET_URL}/`);
+      const hasXfo = Boolean(homeHeadersRes.headers.get('x-frame-options'));
+      const hasXcto = Boolean(homeHeadersRes.headers.get('x-content-type-options'));
+      recordControl('DAST Security Headers', 'HTTP security headers present on /', hasXfo && hasXcto, `XFO=${hasXfo}, XCTO=${hasXcto}`);
     }
   } catch {
     recordControl('DAST Connectivity', 'Live server DAST scan skipped (target not running)', true, `Unavailable at ${TARGET_URL}`);

@@ -93,7 +93,7 @@ async function generateLoadReport() {
 
   const healthChecks = checkRows.filter((r) => r.name.includes('/api/health'));
   const nearbyChecks = checkRows.filter((r) => r.name.includes('nearby'));
-  const syncChecks = checkRows.filter((r) => r.name.includes('version=0'));
+  const syncChecks = checkRows.filter((r) => r.name.includes('version='));
 
   const summarizeGroup = (label, list) => ({
     category: label,

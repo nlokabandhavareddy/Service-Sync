@@ -20,6 +20,28 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
+const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
+const AUTH_RATE_LIMIT_MAX = 250;
+const authRateBuckets = new Map<string, number[]>();
+
+function isAuthRateLimited(req: NextRequest): boolean {
+  const clientIp =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip') ||
+    'local';
+  const now = Date.now();
+  const timestamps = (authRateBuckets.get(clientIp) || []).filter(
+    (t) => now - t < AUTH_RATE_LIMIT_WINDOW_MS
+  );
+  if (timestamps.length >= AUTH_RATE_LIMIT_MAX) {
+    authRateBuckets.set(clientIp, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  authRateBuckets.set(clientIp, timestamps);
+  return false;
+}
+
 function extractToken(req: NextRequest): string | null {
   const authHeader = req.headers.get('authorization');
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
@@ -68,6 +90,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (isAuthRateLimited(req)) {
+    return NextResponse.json(
+      { ok: false, error: 'Too many authentication attempts. Please try again shortly.' },
+      { status: 429, headers: CORS_HEADERS }
+    );
+  }
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
